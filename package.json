@@ -1,0 +1,19 @@
+{
+  "name": "frame9",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "ios:sync": "cap sync ios",
+    "ios:open": "cap open ios",
+    "ios:ipa": "bash scripts/build-ipa.sh",
+    "icons": "python3 scripts/icons.py"
+  },
+  "dependencies": {
+    "@capacitor/core": "^7.6.11",
+    "@capacitor/haptics": "^7.0.5",
+    "@capacitor/ios": "^7.6.11"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^7.6.11"
+  }
+}
