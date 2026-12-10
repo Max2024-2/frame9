@@ -69,6 +69,15 @@ jobs:
           path: build/Frame9-unsigned.xcarchive
           if-no-files-found: warn
 
+      - name: Package the unsigned app as an .ipa
+        run: |
+          rm -rf Payload
+          mkdir -p Payload build/export
+          cp -R build/Frame9-unsigned.xcarchive/Products/Applications/*.app Payload/
+          (cd . && zip -r -q build/export/Frame9-unsigned.ipa Payload)
+          rm -rf Payload
+          ls -la build/export
+
       - name: Install the signing certificate
         env:
           P12_BASE64: ${{ secrets.BUILD_CERTIFICATE_BASE64 }}
@@ -113,13 +122,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          ipa=$(ls build/export/*.ipa 2>/dev/null | head -1 || true)
-          if [ -z "$ipa" ]; then
+          files=(build/export/*.ipa)
+          if [ ! -e "${files[0]}" ]; then
             echo "No .ipa in this run. Nothing to release."
             exit 0
           fi
           TAG="v0.1.0"
-          gh release create "$TAG" "$ipa" \
+          gh release create "$TAG" "${files[@]}" \
             --title "Frame9 0.1.0" \
-            --notes "Signed iOS build of Frame9. Install it with Xcode, Apple Configurator or AltStore." \
-          || gh release upload "$TAG" "$ipa" --clobber
+            --notes "Frame9 for iPhone and iPad. Frame9-unsigned.ipa is not signed: install it with AltStore or Sideloadly (free Apple ID). The signed .ipa appears here when the four signing secrets are set." \
+          || gh release upload "$TAG" "${files[@]}" --clobber
