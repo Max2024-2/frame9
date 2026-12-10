@@ -1,8 +1,8 @@
 # Build Frame9 for iOS on a Mac in the cloud (GitHub Actions).
 #
-# The first job compiles the Xcode project without signing, so a broken project
-# shows up here and not on your desk. It also exports the .ipa when these
-# repository secrets exist:
+# The job compiles the Xcode project without signing, so a broken project shows up
+# here and not on your desk. It also builds the .ipa and puts it in Releases when
+# these repository secrets exist:
 #   APPLE_TEAM_ID                your 10-character team id
 #   BUILD_CERTIFICATE_BASE64     .p12, base64:  base64 -i cert.p12 | pbcopy
 #   P12_PASSWORD                 the password you set on the .p12
@@ -14,6 +14,9 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -96,9 +99,17 @@ jobs:
           fi
           TEAM_ID="$TEAM_ID" ./scripts/build-ipa.sh
 
-      - name: Keep the .ipa
-        uses: actions/upload-artifact@v4
-        with:
-          name: Frame9-ipa
-          path: build/export/*.ipa
-          if-no-files-found: ignore
+      - name: Put the .ipa in Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ipa=$(ls build/export/*.ipa 2>/dev/null | head -1 || true)
+          if [ -z "$ipa" ]; then
+            echo "No .ipa in this run. Nothing to release."
+            exit 0
+          fi
+          TAG="v0.1.0"
+          gh release create "$TAG" "$ipa" \
+            --title "Frame9 0.1.0" \
+            --notes "Signed iOS build of Frame9. Install it with Xcode, Apple Configurator or AltStore." \
+          || gh release upload "$TAG" "$ipa" --clobber
