@@ -1,8 +1,9 @@
 # Build Frame9 for iOS on a Mac in the cloud (GitHub Actions).
 #
-# The job compiles the Xcode project without signing, so a broken project shows up
-# here and not on your desk. It also builds the .ipa and puts it in Releases when
-# these repository secrets exist:
+# The first job always runs: it compiles the Xcode project without signing, so a
+# broken project shows up here and not on your Mac.
+# The signed .ipa is built and put in the v0.1.0 release when these repository
+# secrets exist:
 #   APPLE_TEAM_ID                your 10-character team id
 #   BUILD_CERTIFICATE_BASE64     .p12, base64:  base64 -i cert.p12 | pbcopy
 #   P12_PASSWORD                 the password you set on the .p12
@@ -32,9 +33,6 @@ jobs:
       - name: Install web dependencies
         run: npm install --no-audit --no-fund
 
-      - name: Install TypeScript for the Capacitor config
-        run: npm install -D typescript
-
       - name: Draw the icons from the brand mark
         run: |
           python3 -m venv .icons-venv
@@ -51,6 +49,8 @@ jobs:
         run: pod install
 
       - name: Compile without signing
+        env:
+          CAP_SERVER_URL: ${{ vars.CAP_SERVER_URL || 'https://frame9.app' }}
         run: |
           xcodebuild \
             -workspace ios/App/App.xcworkspace \
@@ -101,6 +101,13 @@ jobs:
             exit 0
           fi
           TEAM_ID="$TEAM_ID" ./scripts/build-ipa.sh
+
+      - name: Keep the .ipa
+        uses: actions/upload-artifact@v4
+        with:
+          name: Frame9-ipa
+          path: build/export/*.ipa
+          if-no-files-found: ignore
 
       - name: Put the .ipa in Releases
         env:
