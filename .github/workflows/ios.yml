@@ -1,0 +1,104 @@
+# Build Frame9 for iOS on a Mac in the cloud (GitHub Actions).
+#
+# The first job compiles the Xcode project without signing, so a broken project
+# shows up here and not on your desk. It also exports the .ipa when these
+# repository secrets exist:
+#   APPLE_TEAM_ID                your 10-character team id
+#   BUILD_CERTIFICATE_BASE64     .p12, base64:  base64 -i cert.p12 | pbcopy
+#   P12_PASSWORD                 the password you set on the .p12
+#   PROVISIONING_PROFILE_BASE64  .mobileprovision, base64
+# Optional repository variable: CAP_SERVER_URL (the https address of the server).
+name: iOS
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install web dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Draw the icons from the brand mark
+        run: |
+          python3 -m venv .icons-venv
+          .icons-venv/bin/pip install --quiet pillow
+          .icons-venv/bin/python scripts/icons.py
+
+      - name: Sync the native project
+        env:
+          CAP_SERVER_URL: ${{ vars.CAP_SERVER_URL || 'https://frame9.app' }}
+        run: npx cap sync ios
+
+      - name: Install pods
+        working-directory: ios/App
+        run: pod install
+
+      - name: Compile without signing
+        run: |
+          xcodebuild \
+            -workspace ios/App/App.xcworkspace \
+            -scheme App \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -archivePath build/Frame9-unsigned.xcarchive \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            archive
+
+      - name: Keep the unsigned app
+        uses: actions/upload-artifact@v4
+        with:
+          name: Frame9-unsigned
+          path: build/Frame9-unsigned.xcarchive
+          if-no-files-found: warn
+
+      - name: Install the signing certificate
+        env:
+          P12_BASE64: ${{ secrets.BUILD_CERTIFICATE_BASE64 }}
+          P12_PASSWORD: ${{ secrets.P12_PASSWORD }}
+          PROFILE_BASE64: ${{ secrets.PROVISIONING_PROFILE_BASE64 }}
+        run: |
+          if [ -z "$P12_BASE64" ] || [ -z "$PROFILE_BASE64" ]; then
+            echo "No signing secrets in this repository. Skipping the signed build."
+            exit 0
+          fi
+          KEYCHAIN="$RUNNER_TEMP/frame9.keychain-db"
+          KEYCHAIN_PASSWORD="$(openssl rand -hex 16)"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          echo "$P12_BASE64" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security import "$RUNNER_TEMP/cert.p12" -k "$KEYCHAIN" -P "$P12_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
+          mkdir -p ~/Library/MobileDevice/Provisioning\ Profiles
+          echo "$PROFILE_BASE64" | base64 --decode > ~/Library/MobileDevice/Provisioning\ Profiles/frame9.mobileprovision
+
+      - name: Build the signed .ipa
+        env:
+          TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          CAP_SERVER_URL: ${{ vars.CAP_SERVER_URL || 'https://frame9.app' }}
+        run: |
+          if [ -z "$TEAM_ID" ]; then
+            echo "No APPLE_TEAM_ID secret. Skipping the signed .ipa."
+            exit 0
+          fi
+          TEAM_ID="$TEAM_ID" ./scripts/build-ipa.sh
+
+      - name: Keep the .ipa
+        uses: actions/upload-artifact@v4
+        with:
+          name: Frame9-ipa
+          path: build/export/*.ipa
+          if-no-files-found: ignore
